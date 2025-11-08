@@ -1,0 +1,196 @@
+#! /usr/bin/env bash
+
+# SPDX-License-Identifier: AGPL-3.0
+
+#    ----------------------------------------------------------------------
+#    Copyright © 2023, 2024, 2025 Jonathan Neidel
+#    Copyright © 2024, 2025  Pellegrino Prevete
+#
+#    All rights reserved
+#    ----------------------------------------------------------------------
+#
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU Affero General Public License as published by
+#    the Free Software Foundation, either version 3 of the License, or
+#    (at your option) any later version.
+#
+#    This program is distributed in the hope that it will be useful,
+#    but WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#    GNU Affero General Public License for more details.
+#
+#    You should have received a copy of the GNU Affero General Public License
+#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+global_variables() {
+  target_command=""
+  target_version=""
+}
+
+_requirements() {
+  local \
+    _commands=()
+  _commands+=(
+    "git"
+    "makepkg"
+    "is-mullvad"
+    "mullvad-toggle"
+    "wget"
+  )
+  for _command in "${_commands[@]}"; do
+    command \
+      -v \
+      "${_command}" || \
+      echo \
+        "'${_command}' is not installed." && \
+        exit \
+          1
+  done
+}
+
+_release() {
+  local \
+    _target_version="${1}" \
+    _cut_opts=() \
+    _tr_opts=() \
+    _sed_opts=() \
+    _wget_opts=() \
+    _cut_opts=() \
+    _ans \
+    _checksums_file \
+    _pkg \
+    _registry \
+    _url \
+    _msg=()
+  _registry="http://registry.npmjs.org"
+  _pkg="webpack"
+  _url="${_registry}/${_pkg}/-/${_pkg}-${_target_version}.tgz"
+  _sed_opts+=(
+    -r
+      "s/^pkgver=.*$/pkgver=\"${_target_version}\"/g"
+    -i
+  )
+  _wget_opts+=(
+    -qO
+  )
+  _cut_opts+=(
+    -d\
+    -f1
+  )
+  _tr_opts+=(
+    -d
+      '\n'
+  )
+  if is-mullvad; then
+    mullvad-toggle
+    sleep \
+      "5s"
+  fi
+  _checksums_file="checksums-${_target_version}.txt"
+  sed \
+    "${_sed_opts[@]}" \
+    "PKGBUILD"
+  _sum="$(
+    wget \
+      "${_wget_opts[@]}" \
+      "${_url}" - 2>/dev/null | \
+      sha256sum | \
+        cut \
+          "${_cut_opts[@]}" | \
+          tr \
+            "${_tr_opts[@]}")"
+  _sed_opts=(
+    -r
+      "s/sha256sums=\([\"'][^\"']+[\"']\)$/sha256sums=(\"${_sum}\")/"
+    -i
+  )
+  sed \
+    "${_sed_opts[@]}" \
+    "PKGBUILD"
+  makepkg \
+    -f
+  makepkg \
+    --printsrcinfo > \
+    ".SRCINFO"
+  namcap \
+    "PKGBUILD"
+  namcap \
+    *".pkg.tar.xz"
+  git \
+    --no-pager \
+    diff \
+    "PKGBUILD"
+  rm \
+    -r \
+    "src" \
+    "pkg" \
+    *".tar"*
+  git \
+    status
+  _msg=(
+    "Commit and push changes? (Y/n): "
+  )
+  printf \
+    "${_msg[*]}"
+  read \
+    _ans
+  if [ "${_ans}" != "n" ] && \
+     [ "${_ans}" != "N" ]; then
+    git \
+      add \
+      -A
+    git \
+      commit \
+      -m \
+        "Release $VERSION"
+    git \
+      push \
+        origin
+  fi
+}
+
+_usage() {
+  local \
+    _exit="${1}"
+  cat <<EOF
+
+Prepares a new version for release.
+
+Usage:
+  release
+    [options]
+    <version>
+
+  arguments:
+   version                 Version number of new release
+
+  options:
+     -h --help              Displays help.
+EOF
+  exit \
+    "${_exit}"
+}
+
+_requirements
+_global_variables
+
+if (( 0 < "${#}" )); then
+  target_command="${1}"
+fi
+
+if [ "${target_command}" = "--help" ] || \
+   [ "${target_command}" = "-h" ] || \
+   [ "${target_command}" = "help" ] || \
+   [ -z "${target_command}" ]; then
+  _usage \
+    0
+fi
+
+target_version="${target_command}"
+
+app_opts=(
+  "${_target_version}"
+)
+
+_release \
+  "${app_opts[@]}"
